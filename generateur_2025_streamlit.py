@@ -140,9 +140,9 @@ def extract_cell_references(formula):
         return (sheet_name, cell_ref)
     return None
 
-def read_year_data(excel_file, year):
+def read_year_data(bdd_file, year):
     """Lire les données de l'onglet spécifié"""
-    wb = load_workbook(excel_file, data_only=True)
+    wb = load_workbook(bdd_file, data_only=True)
     if year not in wb.sheetnames:
         wb.close()
         raise ValueError(f"Onglet {year} non trouvé!")
@@ -170,6 +170,9 @@ def read_year_data(excel_file, year):
         # Colonne M = Réponse certifiée (colonne 13)
         reponse_certifiee = ws.cell(row=row, column=13).value
         
+        # Colonne L = Date (colonne 12) - NOUVELLE LECTURE
+        date_questionnaire = ws.cell(row=row, column=12).value
+        
         # Extraire ville et adresse du nom du dossier
         folder_parts = str(folder_name).strip().split(' - ')
         ville = folder_parts[0] if len(folder_parts) > 0 else 'VILLE'
@@ -184,7 +187,8 @@ def read_year_data(excel_file, year):
             'adresse': adresse,
             'locataire': locataire_final,
             'adresse_complete': str(adresse_complete).strip() if adresse_complete else adresse,
-            'reponse_certifiee': str(reponse_certifiee).strip() if reponse_certifiee else ''
+            'reponse_certifiee': str(reponse_certifiee).strip() if reponse_certifiee else '',
+            'date_questionnaire': date_questionnaire  # NOUVELLE DONNÉE
         }
         
         data.append(row_data)
@@ -202,9 +206,41 @@ def generate_single_questionnaire(template_file, output_folder, data_row, source
     if not os.path.exists(final_output_folder):
         os.makedirs(final_output_folder)
     
-    # Nom du fichier de sortie
-    date_generation = datetime.datetime.now().strftime("%Y %m %d")
-    output_filename = f"#{data_row['numero_identification']} - {date_generation} - Questionnaire ESG - {data_row['ville']} - {data_row['adresse']} - {data_row['locataire']}.xlsx"
+    # Nom du fichier de sortie avec le nouveau format
+    
+    # 1. Récupérer la date depuis la colonne L de la BDD
+    date_questionnaire = data_row.get('date_questionnaire')
+    if date_questionnaire and hasattr(date_questionnaire, 'strftime'):
+        date_formatted = date_questionnaire.strftime("%Y %m %d")
+    elif date_questionnaire:
+        # Essayer de parser la date si c'est une string
+        try:
+            if isinstance(date_questionnaire, str):
+                # Essayer différents formats
+                for fmt in ["%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y"]:
+                    try:
+                        parsed_date = datetime.datetime.strptime(date_questionnaire, fmt)
+                        date_formatted = parsed_date.strftime("%Y %m %d")
+                        break
+                    except:
+                        continue
+                else:
+                    # Si aucun format ne marche, utiliser la date actuelle
+                    date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+            else:
+                date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+        except:
+            date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+    else:
+        # Si pas de date, utiliser la date actuelle
+        date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+    
+    # 2. Nouveau format : "AAAA MM JJ – Questionnaire ESG – Rue, n° - locataire - #id"
+    rue_numero = data_row['adresse_complete']
+    locataire = data_row['locataire']
+    numero_id = data_row['numero_identification']
+    
+    output_filename = f"{date_formatted} – Questionnaire ESG – {rue_numero} - {locataire} - #{numero_id}.xlsx"
     output_path = os.path.join(final_output_folder, output_filename)
     
     try:
@@ -469,25 +505,60 @@ def create_filename_with_folder(data, year, folder_structure):
         # Nettoyer le nom du dossier
         clean_folder = clean_name(folder_structure)
         
-        # Créer le nom du fichier
-        numero = data.get('numero_identification', data.get('numero', '00'))
-        ville = clean_name(data.get('ville', 'Unknown'))
-        adresse = clean_name(data.get('adresse', 'Unknown'))
+        # Nouveau format : "AAAA MM JJ – Questionnaire ESG – Rue, n° - locataire - #id"
+        
+        # 1. Récupérer la date depuis la colonne L de la BDD
+        date_questionnaire = data.get('date_questionnaire')
+        if date_questionnaire and hasattr(date_questionnaire, 'strftime'):
+            date_formatted = date_questionnaire.strftime("%Y %m %d")
+        elif date_questionnaire:
+            # Essayer de parser la date si c'est une string
+            try:
+                if isinstance(date_questionnaire, str):
+                    # Essayer différents formats
+                    for fmt in ["%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y"]:
+                        try:
+                            parsed_date = datetime.datetime.strptime(date_questionnaire, fmt)
+                            date_formatted = parsed_date.strftime("%Y %m %d")
+                            break
+                        except:
+                            continue
+                    else:
+                        # Si aucun format ne marche, utiliser la date actuelle
+                        date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+                else:
+                    date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+            except:
+                date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+        else:
+            # Si pas de date, utiliser la date actuelle
+            date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+        
+        # 2. Préparer les autres éléments
+        numero = data.get('numero_identification', '00')
+        
+        # Extraire rue et numéro de l'adresse complète
+        adresse_complete = data.get('adresse_complete', data.get('adresse', 'Unknown'))
+        rue_numero = clean_name(adresse_complete)
+        
         locataire = clean_name(data.get('locataire', 'Unknown'))
         
-        date_generation = datetime.datetime.now().strftime("%Y %m %d")
-        filename = f"#{numero} - {date_generation} - Questionnaire ESG - {ville} - {adresse} - {locataire}.xlsx"
+        # 3. Construire le nom selon le format demandé
+        filename = f"{date_formatted} – Questionnaire ESG – {rue_numero} - {locataire} - #{numero}.xlsx"
         
         # S'assurer que le nom n'est pas trop long
         if len(filename) > 200:
-            filename = f"#{numero} - {date_generation} - {locataire}.xlsx"
+            filename = f"{date_formatted} – Questionnaire ESG – {locataire} - #{numero}.xlsx"
         
         # Retourner le chemin complet : dossier/fichier
         return f"{clean_folder}/{filename}"
         
     except Exception as e:
+        # Fallback en cas d'erreur
         folder_fallback = f"Questionnaire_{year}"
-        filename_fallback = f"questionnaire_{data.get('numero_identification', 'unknown')}.xlsx"
+        date_fallback = datetime.datetime.now().strftime("%Y %m %d")
+        numero_fallback = data.get('numero_identification', 'unknown')
+        filename_fallback = f"{date_fallback} – Questionnaire ESG – #{numero_fallback}.xlsx"
         return f"{folder_fallback}/{filename_fallback}"
 
 
@@ -520,3 +591,144 @@ def create_filename(data, year):
         
     except Exception as e:
         return f"Questionnaire_{year}_{data.get('numero_identification', 'unknown')}.xlsx"
+
+
+def get_questionnaires_preview(bdd_file, year):
+    """
+    Obtenir une prévisualisation des questionnaires disponibles pour sélection
+    
+    Args:
+        bdd_file (str): Chemin du fichier BDD
+        year (str): Année à traiter
+        
+    Returns:
+        list: Liste des questionnaires avec infos pour affichage
+    """
+    try:
+        data_list = read_year_data(bdd_file, year)
+        preview_list = []
+        
+        for i, data in enumerate(data_list):
+            # Formatter la date pour l'affichage
+            date_questionnaire = data.get('date_questionnaire')
+            if date_questionnaire and hasattr(date_questionnaire, 'strftime'):
+                date_str = date_questionnaire.strftime("%Y-%m-%d")
+            elif date_questionnaire:
+                date_str = str(date_questionnaire)
+            else:
+                date_str = "Date non définie"
+            
+            # Créer un aperçu du nom de fichier qui sera généré
+            if date_questionnaire and hasattr(date_questionnaire, 'strftime'):
+                date_formatted = date_questionnaire.strftime("%Y %m %d")
+            else:
+                date_formatted = datetime.datetime.now().strftime("%Y %m %d")
+            
+            preview_filename = f"{date_formatted} – Questionnaire ESG – {data['adresse_complete']} - {data['locataire']} - #{data['numero_identification']}.xlsx"
+            
+            preview_item = {
+                'index': i,
+                'id': data['numero_identification'],
+                'locataire': data['locataire'],
+                'adresse': data['adresse_complete'],
+                'date': date_str,
+                'filename_preview': preview_filename,
+                'data': data  # Données complètes pour la génération
+            }
+            preview_list.append(preview_item)
+        
+        return preview_list
+        
+    except Exception as e:
+        return []
+
+
+def generate_selected_questionnaires_to_zip(bdd_file, year, template_file, selected_indices, progress_callback=None):
+    """
+    Générer uniquement les questionnaires sélectionnés vers un ZIP
+    
+    Args:
+        bdd_file (str): Chemin du fichier BDD
+        year (str): Année à traiter
+        template_file (str): Chemin du template
+        selected_indices (list): Liste des indices des questionnaires à générer
+        progress_callback (function): Callback pour la progression
+        
+    Returns:
+        dict: Résultat avec zip_data et statistiques
+    """
+    import zipfile
+    import io
+    import tempfile
+    
+    try:
+        # Obtenir toutes les données
+        all_data = read_year_data(bdd_file, year)
+        
+        if not all_data:
+            return {'success': False, 'error': f'Aucune donnée trouvée pour l\'année {year}'}
+        
+        # Filtrer selon les indices sélectionnés
+        selected_data = [all_data[i] for i in selected_indices if i < len(all_data)]
+        
+        if not selected_data:
+            return {'success': False, 'error': 'Aucun questionnaire sélectionné valide'}
+        
+        # Créer un buffer ZIP en mémoire
+        zip_buffer = io.BytesIO()
+        
+        generated_count = 0
+        failed_count = 0
+        
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            for i, data in enumerate(selected_data):
+                if progress_callback:
+                    progress_callback(i, len(selected_data), f"Génération {data['locataire']}")
+                
+                try:
+                    # Créer un fichier temporaire pour ce questionnaire
+                    with tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False) as temp_file:
+                        temp_path = temp_file.name
+                    
+                    # Générer le questionnaire dans le fichier temporaire
+                    success, result = generate_single_questionnaire_to_file(
+                        template_file, temp_path, data, bdd_file, year
+                    )
+                    
+                    if success:
+                        # Créer la structure de dossiers comme dans l'ancienne version
+                        folder_structure = f"{data['ville']} - {data['adresse']} - {data['locataire']}"
+                        filename = create_filename_with_folder(data, year, folder_structure)
+                        zipf.write(temp_path, filename)
+                        generated_count += 1
+                    else:
+                        failed_count += 1
+                    
+                    # Nettoyer le fichier temporaire
+                    try:
+                        os.unlink(temp_path)
+                    except:
+                        pass
+                        
+                except Exception as e:
+                    failed_count += 1
+                    print(f"Erreur lors de la génération pour {data.get('locataire', 'Unknown')}: {e}")
+        
+        # Progression finale
+        if progress_callback:
+            progress_callback(len(selected_data), len(selected_data), "Génération terminée")
+        
+        # Retourner les données ZIP
+        zip_data = zip_buffer.getvalue()
+        
+        return {
+            'success': True,
+            'zip_data': zip_data,
+            'generated_count': generated_count,
+            'failed_count': failed_count,
+            'total_processed': len(selected_data),
+            'total_available': len(all_data)
+        }
+        
+    except Exception as e:
+        return {'success': False, 'error': str(e)}

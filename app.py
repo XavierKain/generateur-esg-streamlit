@@ -110,6 +110,10 @@ def init_session_state():
         st.session_state.generation_result = None
     if 'generated_zip_data' not in st.session_state:
         st.session_state.generated_zip_data = None
+    if 'selected_questionnaire_indices' not in st.session_state:
+        st.session_state.selected_questionnaire_indices = []
+    if 'questionnaires_preview' not in st.session_state:
+        st.session_state.questionnaires_preview = []
 
 def main():
     init_session_state()
@@ -182,6 +186,8 @@ def page_generation_workflow():
                 st.session_state.selected_year = "2025"
                 st.session_state.generated_questionnaires = False
                 st.session_state.generated_zip_data = None
+                st.session_state.selected_questionnaire_indices = []
+                st.session_state.questionnaires_preview = []
                 st.success("✅ Application remise à zéro")
                 st.rerun()
 
@@ -279,8 +285,89 @@ def page_generation_config():
     
     st.write(f"**Année sélectionnée :** {st.session_state.selected_year}")
     
-    # Prévisualisation des données
-    with st.expander("📊 Prévisualiser les données"):
+    # Prévisualisation des données et sélection des questionnaires
+    with st.expander("📊 Prévisualiser et sélectionner les questionnaires à générer", expanded=True):
+        try:
+            # Import de la nouvelle fonction
+            from generateur_2025_streamlit import get_questionnaires_preview
+            
+            questionnaires_preview = get_questionnaires_preview(st.session_state.uploaded_bdd_file, st.session_state.selected_year)
+            st.session_state.questionnaires_preview = questionnaires_preview
+            
+            if questionnaires_preview:
+                st.write(f"**{len(questionnaires_preview)} questionnaires disponibles pour {st.session_state.selected_year}**")
+                
+                # Boutons de sélection rapide
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    if st.button("✅ Tout sélectionner"):
+                        st.session_state.selected_questionnaire_indices = list(range(len(questionnaires_preview)))
+                        st.rerun()
+                with col2:
+                    if st.button("❌ Tout désélectionner"):
+                        st.session_state.selected_questionnaire_indices = []
+                        st.rerun()
+                with col3:
+                    if st.button("🔄 Inverser la sélection"):
+                        all_indices = set(range(len(questionnaires_preview)))
+                        current_selection = set(st.session_state.selected_questionnaire_indices)
+                        st.session_state.selected_questionnaire_indices = list(all_indices - current_selection)
+                        st.rerun()
+                
+                # Affichage des questionnaires avec checkboxes
+                st.markdown("**📋 Sélectionnez les questionnaires à générer :**")
+                
+                # Afficher par lots pour éviter une interface trop lourde
+                items_per_page = 20
+                total_pages = (len(questionnaires_preview) + items_per_page - 1) // items_per_page
+                
+                if total_pages > 1:
+                    current_page = st.selectbox("📄 Page", range(1, total_pages + 1), index=0) - 1
+                else:
+                    current_page = 0
+                
+                start_idx = current_page * items_per_page
+                end_idx = min(start_idx + items_per_page, len(questionnaires_preview))
+                
+                for i in range(start_idx, end_idx):
+                    questionnaire = questionnaires_preview[i]
+                    
+                    # Checkbox pour chaque questionnaire
+                    is_selected = i in st.session_state.selected_questionnaire_indices
+                    
+                    col1, col2 = st.columns([1, 4])
+                    with col1:
+                        selected = st.checkbox("Sélect.", value=is_selected, key=f"quest_{i}", label_visibility="hidden")
+                    
+                    with col2:
+                        # Affichage des informations
+                        st.markdown(f"""
+                        **#{questionnaire['id']} - {questionnaire['locataire']}**  
+                        📍 {questionnaire['adresse']}  
+                        📅 {questionnaire['date']}  
+                        📁 `{questionnaire['filename_preview']}`
+                        """)
+                    
+                    # Mettre à jour la sélection
+                    if selected and i not in st.session_state.selected_questionnaire_indices:
+                        st.session_state.selected_questionnaire_indices.append(i)
+                    elif not selected and i in st.session_state.selected_questionnaire_indices:
+                        st.session_state.selected_questionnaire_indices.remove(i)
+                
+                # Résumé de la sélection
+                selected_count = len(st.session_state.selected_questionnaire_indices)
+                if selected_count > 0:
+                    st.success(f"✅ {selected_count} questionnaire(s) sélectionné(s) sur {len(questionnaires_preview)}")
+                else:
+                    st.warning("⚠️ Aucun questionnaire sélectionné")
+                    
+            else:
+                st.warning(f"Aucune donnée trouvée pour l'année {st.session_state.selected_year}")
+        except Exception as e:
+            st.error(f"Erreur lors de la prévisualisation: {e}")
+    
+    # Ancienne prévisualisation simple (optionnelle)
+    with st.expander("📊 Prévisualisation simple (premiers éléments)", expanded=False):
         try:
             df = preview_data(st.session_state.uploaded_bdd_file, st.session_state.selected_year)
             if df is not None and not df.empty:
@@ -295,13 +382,17 @@ def page_generation_config():
     st.markdown("---")
     col1, col2, col3 = st.columns([1, 2, 1])
     with col2:
-        if st.button("✅ Valider et passer à l'étape suivante", type="primary", use_container_width=True):
-            st.success("✅ Configuration validée !")
-            # Passer automatiquement à l'étape suivante
-            st.session_state.current_step = 3
-            st.info("➡️ Passage automatique à l'étape Génération...")
-            time.sleep(1.5)
-            st.rerun()
+        selected_count = len(st.session_state.selected_questionnaire_indices)
+        if selected_count > 0:
+            if st.button(f"✅ Valider et générer {selected_count} questionnaire(s)", type="primary", use_container_width=True):
+                st.success(f"✅ Configuration validée ! {selected_count} questionnaire(s) sélectionné(s)")
+                # Passer automatiquement à l'étape suivante
+                st.session_state.current_step = 3
+                st.info("➡️ Passage automatique à l'étape Génération...")
+                time.sleep(1.5)
+                st.rerun()
+        else:
+            st.warning("⚠️ Veuillez sélectionner au moins un questionnaire pour continuer")
 
 def page_generation_execute():
     """Page exécution génération"""
@@ -312,11 +403,13 @@ def page_generation_execute():
     st.markdown("**🚀 Génération des questionnaires**")
     
     # Résumé configuration
+    selected_count = len(st.session_state.selected_questionnaire_indices)
     st.markdown(f"""
     **Configuration actuelle :**
     - 📁 Fichier BDD: `{os.path.basename(st.session_state.uploaded_bdd_file)}`
     - 📋 Template: `{os.path.basename(st.session_state.uploaded_template_file)}`
     - 📅 Année: `{st.session_state.selected_year}`
+    - 📊 Questionnaires sélectionnés: `{selected_count}`
     """)
     
     # Afficher les résultats si la génération a déjà été faite
@@ -326,8 +419,12 @@ def page_generation_execute():
         # Bouton de génération avec largeur normale et alignement à gauche
         col1, col2, col3 = st.columns([1, 1, 2])
         with col1:
-            if st.button("🚀 LANCER LA GÉNÉRATION", type="primary"):
-                generate_questionnaires()
+            selected_count = len(st.session_state.selected_questionnaire_indices)
+            if selected_count > 0:
+                if st.button(f"🚀 GÉNÉRER {selected_count} QUESTIONNAIRE(S)", type="primary"):
+                    generate_questionnaires()
+            else:
+                st.error("❌ Aucun questionnaire sélectionné")
 
 def display_generation_results():
     """Afficher les résultats de génération persistants"""
@@ -335,24 +432,32 @@ def display_generation_results():
     
     st.success("✅ Génération terminée avec succès !")
     
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
     with col1:
         st.metric("Questionnaires générés", result['generated_count'])
     with col2:
         st.metric("Échecs", result['failed_count'])
+    with col3:
+        if 'total_available' in result:
+            st.metric("Total disponible", result['total_available'])
+    
+    # Information sur la sélection
+    if 'total_available' in result and result['total_available'] > result['total_processed']:
+        st.info(f"ℹ️ {result['total_processed']} questionnaire(s) sélectionné(s) sur {result['total_available']} disponibles")
     
     # Bouton de téléchargement ZIP avec données directement intégrées
     if st.session_state.generated_zip_data:
         timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        zip_filename = f"questionnaires_{st.session_state.selected_year}_{timestamp}.zip"
+        selected_count = result.get('total_processed', 'selection')
+        zip_filename = f"questionnaires_{st.session_state.selected_year}_{selected_count}items_{timestamp}.zip"
         
         st.download_button(
-            label=f"📥 Télécharger le ZIP des questionnaires ({st.session_state.selected_year})",
+            label=f"📥 Télécharger le ZIP des questionnaires ({result['generated_count']} fichiers)",
             data=st.session_state.generated_zip_data,
             file_name=zip_filename,
             mime="application/zip",
             type="secondary",
-            help=f"Télécharger tous les questionnaires générés pour l'année {st.session_state.selected_year}"
+            help=f"Télécharger les {result['generated_count']} questionnaires générés pour l'année {st.session_state.selected_year}"
         )
         
     # Bouton pour recommencer après génération
@@ -367,6 +472,8 @@ def display_generation_results():
             st.session_state.generated_questionnaires = False
             st.session_state.generation_result = None
             st.session_state.generated_zip_data = None
+            st.session_state.selected_questionnaire_indices = []
+            st.session_state.questionnaires_preview = []
             st.success("✅ Prêt pour une nouvelle génération")
             st.rerun()
 
@@ -463,18 +570,23 @@ def generate_questionnaires():
     
     try:
         # Import du module de génération
-        from generateur_2025_streamlit import generate_questionnaires_for_year_to_zip
+        from generateur_2025_streamlit import generate_selected_questionnaires_to_zip
         
         # Paramètres
         bdd_file = st.session_state.uploaded_bdd_file
         template_file = st.session_state.uploaded_template_file
         year = st.session_state.selected_year
+        selected_indices = st.session_state.selected_questionnaire_indices
         
-        st.info(f"📁 Génération directe en ZIP pour l'année {year}")
+        if not selected_indices:
+            st.error("❌ Aucun questionnaire sélectionné")
+            return
         
-        # Générer directement en ZIP
-        result = generate_questionnaires_for_year_to_zip(
-            bdd_file, year, template_file,
+        st.info(f"📁 Génération de {len(selected_indices)} questionnaire(s) sélectionné(s) pour l'année {year}")
+        
+        # Générer directement en ZIP les questionnaires sélectionnés
+        result = generate_selected_questionnaires_to_zip(
+            bdd_file, year, template_file, selected_indices,
             progress_callback=lambda current, total, message: update_progress(progress_bar, status_text, current, total, message)
         )
         
